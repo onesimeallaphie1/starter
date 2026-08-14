@@ -1,34 +1,27 @@
 package com.axia.starter.specification;
 
-import com.axia.starter.request.ConditionGroup;
-import com.axia.starter.request.FilterRequest;
 import com.axia.starter.enums.LogicalOperator;
 import com.axia.starter.enums.SearchOperator;
-import org.springframework.data.jpa.domain.Specification;
+import com.axia.starter.request.ConditionGroup;
+import com.axia.starter.request.FilterRequest;
+import org.springframework.data.relational.core.query.Criteria;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.function.Function;
 
 public class SpecificationBuilder<E> {
 
-    private ConditionGroup rootGroup;
     private final GenericSpecificationBuilder<E> builder = new GenericSpecificationBuilder<>();
-    private boolean distinct = true;
+    private ConditionGroup rootGroup;
 
-    private SpecificationBuilder() {}
+    private SpecificationBuilder() {
+    }
 
-    /**
-     * Create a new SpecificationBuilder instance
-     */
     public static <T> SpecificationBuilder<T> create() {
         return new SpecificationBuilder<>();
     }
 
-    /**
-     * Start with an AND group
-     */
     public GroupBuilder<E> and() {
         this.rootGroup = ConditionGroup.builder()
                 .operator(LogicalOperator.AND)
@@ -38,9 +31,6 @@ public class SpecificationBuilder<E> {
         return new GroupBuilder<>(this, rootGroup);
     }
 
-    /**
-     * Start with an OR group
-     */
     public GroupBuilder<E> or() {
         this.rootGroup = ConditionGroup.builder()
                 .operator(LogicalOperator.OR)
@@ -51,33 +41,12 @@ public class SpecificationBuilder<E> {
     }
 
     /**
-     * Enable/disable distinct for queries (default: true)
+     * Build the final Criteria
      */
-    public SpecificationBuilder<E> distinct(boolean distinct) {
-        this.distinct = distinct;
-        return this;
+    public Criteria build() {
+        return builder.build(rootGroup);
     }
 
-    /**
-     * Build the final Specification
-     */
-    public Specification<E> build() {
-        Specification<E> spec = builder.build(rootGroup);
-        if (!distinct) {
-            return spec;
-        }
-        // Wrap with distinct if needed
-        return (root, query, cb) -> {
-            if (query != null) {
-                query.distinct(true);
-            }
-            return spec.toPredicate(root, query, cb);
-        };
-    }
-
-    /**
-     * GroupBuilder for building condition groups fluently
-     */
     public static class GroupBuilder<E> {
         private final SpecificationBuilder<E> parent;
         private final ConditionGroup currentGroup;
@@ -94,15 +63,13 @@ public class SpecificationBuilder<E> {
             this.parentGroup = parentGroup;
         }
 
-        // ============ Basic Operations ============
-
         public GroupBuilder<E> eq(String field, Object value) {
-            addCondition(field, SearchOperator.EQUAL, value, null, null);
+            addCondition(field, SearchOperator.EQUALS, value, null, null);
             return this;
         }
 
         public GroupBuilder<E> ne(String field, Object value) {
-            addCondition(field, SearchOperator.NOT_EQUAL, value, null, null);
+            addCondition(field, SearchOperator.NOT_EQUALS, value, null, null);
             return this;
         }
 
@@ -169,8 +136,6 @@ public class SpecificationBuilder<E> {
             return this;
         }
 
-        // ============ Group Operations ============
-
         public GroupBuilder<E> andGroup() {
             ConditionGroup newGroup = ConditionGroup.builder()
                     .operator(LogicalOperator.AND)
@@ -198,16 +163,9 @@ public class SpecificationBuilder<E> {
             return parentGroup;
         }
 
-        public Specification<E> build() {
+        public Criteria build() {
             return parent.build();
         }
-
-        public Specification<E> buildAnd(Function<Specification<E>, Specification<E>> postProcessor) {
-            Specification<E> spec = build();
-            return postProcessor.apply(spec);
-        }
-
-        // ============ Private Helpers ============
 
         private void addCondition(String field, SearchOperator operation,
                                   Object value, Object secondValue, List<Object> values) {

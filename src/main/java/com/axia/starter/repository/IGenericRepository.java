@@ -1,8 +1,10 @@
 package com.axia.starter.repository;
 
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.repository.NoRepositoryBean;
+import org.springframework.data.repository.reactive.ReactiveCrudRepository;
+import org.springframework.data.repository.reactive.ReactiveSortingRepository;
 
 @NoRepositoryBean
-public interface IGenericRepository<E, ID> extends JpaRepository<E, ID>, JpaSpecificationExecutor<E> {}
+public interface IGenericRepository<E, ID> extends ReactiveCrudRepository<E, ID>, ReactiveSortingRepository<E, ID> {
+
+}

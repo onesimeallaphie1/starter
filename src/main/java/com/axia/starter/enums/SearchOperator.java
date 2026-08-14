@@ -6,8 +6,8 @@ import lombok.Getter;
 @Getter
 @AllArgsConstructor
 public enum SearchOperator {
-    EQUAL("eq"),
-    NOT_EQUAL("neq"),
+    EQUALS("eq"),
+    NOT_EQUALS("neq"),
     LIKE("like"),
     NOT_LIKE("notLike"),
     GREATER_THAN("gt"),

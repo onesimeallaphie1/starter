@@ -1,162 +1,144 @@
 package com.axia.starter.service;
 
-import com.axia.starter.repository.IGenericRepository;
-import com.axia.starter.mapper.BaseMapper;
-import com.axia.starter.request.CustomPageRequest;
-import com.axia.starter.request.ConditionGroup;
-import com.axia.starter.specification.SpecificationBuilder;
-import com.axia.starter.specification.GenericSpecificationBuilder;
 import com.axia.starter.export.Exporter;
+import com.axia.starter.mapper.BaseMapper;
+import com.axia.starter.repository.IGenericRepository;
+import com.axia.starter.request.ConditionGroup;
+import com.axia.starter.request.CustomPageRequest;
+import com.axia.starter.specification.GenericSpecificationBuilder;
 import org.springframework.data.domain.Page;
-import org.springframework.data.jpa.domain.Specification;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
+import org.springframework.data.relational.core.query.Criteria;
+import org.springframework.data.relational.core.query.Query;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
-import java.util.function.Consumer;
-import java.util.stream.Collectors;
 
-@Transactional
 public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
 
     protected IGenericRepository<E, ID> repository;
     protected BaseMapper<E, D> mapper;
     protected GenericSpecificationBuilder<E> genericSpecificationBuilder;
     protected Exporter<D> exporter;
+    protected R2dbcEntityTemplate template;
+    protected Class<E> entityClass;
 
-    public GenericService(IGenericRepository<E, ID> repository,
-                          BaseMapper<E, D> mapper,
-                          GenericSpecificationBuilder<E> genericSpecificationBuilder,
-                          Exporter<D> exporter) {
+    protected GenericService(IGenericRepository<E, ID> repository,
+                             BaseMapper<E, D> mapper,
+                             GenericSpecificationBuilder<E> genericSpecificationBuilder,
+                             Exporter<D> exporter,
+                             R2dbcEntityTemplate template,
+                             Class<E> entityClass) {
         this.repository = repository;
         this.mapper = mapper;
         this.genericSpecificationBuilder = genericSpecificationBuilder;
         this.exporter = exporter;
+        this.template = template;
+        this.entityClass = entityClass;
     }
 
     @Override
-    public D findById(ID id) {
-        E entity = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Entity not found"));
-        D dto = mapper.toDto(entity);
-        return afterFetch(dto);
-    }
-
-    @Override
-    public D create(D dto) {
-        beforeCreate(dto);
-        E entity = mapper.toEntity(dto);
-        E saved = repository.save(entity);
-        D savedDto = mapper.toDto(saved);
-        afterCreate(saved, dto);
-        return savedDto;
-    }
-
-    @Override
-    public D update(ID id, D dto) {
-        E entity = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Entity not found"));
-        mapper.updateEntityFromDto(dto, entity);
-        beforeUpdate(entity, dto);
-        E updated = repository.save(entity);
-        D updatedDto = mapper.toDto(updated);
-        afterUpdate(updated, dto);
-        return updatedDto;
-    }
-
-    @Override
-    public void delete(ID id) {
-        E entity = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Entity not found"));
-        beforeDelete(entity);
-        repository.deleteById(id);
-        afterDelete(entity);
-    }
-
-    // ============ Méthodes avec SpecificationBuilder fluide (recommandé) ============
-
-    @Override
-    public List<D> list(Consumer<SpecificationBuilder.GroupBuilder<E>> builderConsumer) {
-        SpecificationBuilder<E> builder = SpecificationBuilder.create();
-        builderConsumer.accept(builder.and());
-        Specification<E> spec = builder.build();
-        return repository.findAll(spec).stream()
+    public Mono<D> findById(ID id) {
+        return repository.findById(id)
+                .switchIfEmpty(Mono.error(new RuntimeException("Entity not found")))
                 .map(mapper::toDto)
-                .map(this::afterFetch)
-                .collect(Collectors.toList());
+                .flatMap(this::afterFetch);
     }
 
     @Override
-    public Page<D> paginate(Consumer<SpecificationBuilder.GroupBuilder<E>> builderConsumer,
-                          CustomPageRequest pageRequest) {
-        SpecificationBuilder<E> builder = SpecificationBuilder.create();
-        builderConsumer.accept(builder.and());
-        Specification<E> spec = builder.build();
-        return repository.findAll(spec, pageRequest.toPageable())
-                .map(mapper::toDto)
-                .map(this::afterFetch);
+    public Mono<D> create(D dto) {
+        return beforeCreate(dto)
+                .then(Mono.defer(() -> repository.save(mapper.toEntity(dto))))
+                .flatMap(saved -> afterCreate(saved, dto).thenReturn(mapper.toDto(saved)));
     }
 
-    /**
-     * Export entities using fluent SpecificationBuilder
-     */
     @Override
-    public byte[] export(Consumer<SpecificationBuilder.GroupBuilder<E>> builderConsumer) {
-        SpecificationBuilder<E> builder = SpecificationBuilder.create();
-        builderConsumer.accept(builder.and());
-        Specification<E> spec = builder.build();
-        List<D> entities = repository.findAll(spec).stream()
-                .map(mapper::toDto)
-                .map(this::afterFetch)
-                .collect(Collectors.toList());
-        return exporter.export(entities);
+    public Mono<D> update(ID id, D dto) {
+        return repository.findById(id)
+                .switchIfEmpty(Mono.error(new RuntimeException("Entity not found")))
+                .flatMap(entity -> {
+                    mapper.updateEntityFromDto(dto, entity);
+                    return beforeUpdate(entity, dto).thenReturn(entity);
+                })
+                .flatMap(repository::save)
+                .flatMap(updated -> afterUpdate(updated, dto).thenReturn(mapper.toDto(updated)));
     }
 
-    // ============ Méthodes avec ConditionGroup (pour requêtes complexes venant d'API) ============
-
-    /**
-     * List entities using ConditionGroup (useful for REST APIs)
-     */
     @Override
-    public List<D> list(ConditionGroup conditionGroup) {
-        Specification<E> spec = genericSpecificationBuilder.build(conditionGroup);
-        return repository.findAll(spec).stream()
-                .map(mapper::toDto)
-                .map(this::afterFetch)
-                .collect(Collectors.toList());
+    public Mono<Void> delete(ID id) {
+        return repository.findById(id)
+                .switchIfEmpty(Mono.error(new RuntimeException("Entity not found")))
+                .flatMap(entity -> beforeDelete(entity)
+                        .then(repository.deleteById(id))
+                        .then(afterDelete(entity)));
     }
 
-    /**
-     * Search with ConditionGroup and pagination
-     */
+    // ============ ConditionGroup ============
+
     @Override
-    public Page<D> paginate(ConditionGroup conditionGroup, CustomPageRequest pageRequest) {
-        Specification<E> spec = genericSpecificationBuilder.build(conditionGroup);
-        return repository.findAll(spec, pageRequest.toPageable())
+    public Flux<D> list(ConditionGroup conditionGroup) {
+        Criteria criteria = genericSpecificationBuilder.build(conditionGroup);
+        return template.select(Query.query(criteria), entityClass)
                 .map(mapper::toDto)
-                .map(this::afterFetch);
+                .flatMap(this::afterFetch);
     }
 
-    /**
-     * Export with ConditionGroup
-     */
     @Override
-    public byte[] export(ConditionGroup conditionGroup) {
-        Specification<E> spec = genericSpecificationBuilder.build(conditionGroup);
-        List<D> entities = repository.findAll(spec).stream()
+    public Mono<Page<D>> paginate(ConditionGroup conditionGroup, CustomPageRequest pageRequest) {
+        Criteria criteria = genericSpecificationBuilder.build(conditionGroup);
+        var pageable = pageRequest.toPageable();
+
+        Query query = Query.query(criteria)
+                .sort(pageable.getSort())
+                .offset(pageable.getOffset())
+                .limit(pageable.getPageSize());
+
+        Mono<List<D>> content = template.select(query, entityClass)
                 .map(mapper::toDto)
-                .map(this::afterFetch)
-                .collect(Collectors.toList());
-        return exporter.export(entities);
+                .flatMap(this::afterFetch)
+                .collectList();
+
+        Mono<Long> total = template.count(Query.query(criteria), entityClass);
+
+        return Mono.zip(content, total)
+                .map(tuple -> new PageImpl<>(tuple.getT1(), pageable, tuple.getT2()));
     }
 
-    // Hooks
-    protected void beforeCreate(D dto) {}
-    protected void afterCreate(E created, D dto) {}
-    protected void beforeUpdate(E toUpdate, D dto) {}
-    protected void afterUpdate(E updated, D dto) {}
-    protected void beforeDelete(E toDelete) {}
-    protected void afterDelete(E entity) {}
-    protected D afterFetch(D dto) {
-        return dto;
+    @Override
+    public Mono<byte[]> export(ConditionGroup conditionGroup) {
+        return list(conditionGroup)
+                .collectList()
+                .map(exporter::export);
+    }
+
+    // Hooks — retournent Mono<Void> pour rester chaînables
+    protected Mono<Void> beforeCreate(D dto) {
+        return Mono.empty();
+    }
+
+    protected Mono<Void> afterCreate(E created, D dto) {
+        return Mono.empty();
+    }
+
+    protected Mono<Void> beforeUpdate(E toUpdate, D dto) {
+        return Mono.empty();
+    }
+
+    protected Mono<Void> afterUpdate(E updated, D dto) {
+        return Mono.empty();
+    }
+
+    protected Mono<Void> beforeDelete(E toDelete) {
+        return Mono.empty();
+    }
+
+    protected Mono<Void> afterDelete(E entity) {
+        return Mono.empty();
+    }
+
+    protected Mono<D> afterFetch(D dto) {
+        return Mono.just(dto);
     }
 }

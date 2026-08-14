@@ -7,7 +7,10 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.List;
 
 /**
  * Exportateur Excel générique basé sur Apache POI.
@@ -136,16 +139,16 @@ public class PoiExporter<D> implements Exporter<D> {
     }
 
     /**
-         * Classe interne représentant une colonne avec son nom, son ordre et la méthode d'extraction.
-         */
-        private record ColumnInfo(String name, int order, Field field) {
+     * Classe interne représentant une colonne avec son nom, son ordre et la méthode d'extraction.
+     */
+    private record ColumnInfo(String name, int order, Field field) {
 
         Object getValue(Object entity) {
-                try {
-                    return field.get(entity);
-                } catch (IllegalAccessException e) {
-                    return "N/A";
-                }
+            try {
+                return field.get(entity);
+            } catch (IllegalAccessException e) {
+                return "N/A";
             }
         }
+    }
 }

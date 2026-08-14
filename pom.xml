@@ -8,7 +8,7 @@
 
     <groupId>io.github.onesimeallaphie1</groupId>
     <artifactId>starter</artifactId>
-    <version>1.0.15</version>
+    <version>1.1.0</version>
     <packaging>jar</packaging>
 
     <name>Axia Starter</name>
@@ -40,7 +40,7 @@
     <properties>
         <java.version>25</java.version>
         <mapstruct.version>1.6.2</mapstruct.version>
-        <lombok.version>1.18.44</lombok.version>
+        <lombok.version>1.18.46</lombok.version>
         <poi.version>5.3.0</poi.version>
     </properties>
 
@@ -91,8 +91,7 @@
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
-            <optional>true</optional>
+            <artifactId>spring-boot-starter-data-r2dbc</artifactId>
         </dependency>
 
         <dependency>
