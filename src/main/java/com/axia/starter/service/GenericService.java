@@ -6,6 +6,7 @@ import com.axia.starter.repository.IGenericRepository;
 import com.axia.starter.request.ConditionGroup;
 import com.axia.starter.request.CustomPageRequest;
 import com.axia.starter.specification.GenericSpecificationBuilder;
+import com.axia.starter.specification.SpecificationBuilder;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
@@ -15,6 +16,8 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
 
@@ -75,6 +78,53 @@ public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
                         .then(afterDelete(entity)));
     }
 
+    @Override
+    public Flux<D> list(Consumer<SpecificationBuilder.GroupBuilder<E>> builderConsumer) {
+        SpecificationBuilder<E> builder = SpecificationBuilder.create();
+        builderConsumer.accept(builder.and());
+        Criteria criteria = builder.build();
+        return template.select(Query.query(criteria), entityClass)
+                .map(mapper::toDto)
+                .flatMap(this::afterFetchList);
+    }
+
+    @Override
+    public Mono<Page<D>> paginate(Consumer<SpecificationBuilder.GroupBuilder<E>> builderConsumer,
+                                  CustomPageRequest pageRequest) {
+        SpecificationBuilder<E> builder = SpecificationBuilder.create();
+        builderConsumer.accept(builder.and());
+        Criteria criteria = builder.build();
+        var pageable = pageRequest.toPageable();
+
+        Query query = Query.query(criteria)
+                .sort(pageable.getSort())
+                .offset(pageable.getOffset())
+                .limit(pageable.getPageSize());
+
+        Mono<List<D>> content = template.select(query, entityClass)
+                .map(mapper::toDto)
+                .flatMap(this::afterFetchList)
+                .collectList();
+
+        Mono<Long> total = template.count(Query.query(criteria), entityClass);
+
+        return Mono.zip(content, total)
+                .map(tuple -> new PageImpl<>(tuple.getT1(), pageable, tuple.getT2()));
+    }
+
+    @Override
+    public Mono<byte[]> export(Consumer<SpecificationBuilder.GroupBuilder<E>> builderConsumer) {
+        SpecificationBuilder<E> builder = SpecificationBuilder.create();
+        builderConsumer.accept(builder.and());
+        Criteria criteria = builder.build();
+
+        return template.select(Query.query(criteria), entityClass)
+                .map(mapper::toDto)
+                .flatMap(this::afterFetchList)
+                .collectList()
+                .map(exporter::export);
+    }
+
     // ============ ConditionGroup ============
 
     @Override
@@ -82,7 +132,7 @@ public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
         Criteria criteria = genericSpecificationBuilder.build(conditionGroup);
         return template.select(Query.query(criteria), entityClass)
                 .map(mapper::toDto)
-                .flatMap(this::afterFetch);
+                .flatMap(this::afterFetchList);
     }
 
     @Override
@@ -97,7 +147,7 @@ public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
 
         Mono<List<D>> content = template.select(query, entityClass)
                 .map(mapper::toDto)
-                .flatMap(this::afterFetch)
+                .flatMap(this::afterFetchList)
                 .collectList();
 
         Mono<Long> total = template.count(Query.query(criteria), entityClass);
@@ -139,6 +189,10 @@ public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
     }
 
     protected Mono<D> afterFetch(D dto) {
+        return Mono.just(dto);
+    }
+
+    protected Mono<D> afterFetchList(D dto) {
         return Mono.just(dto);
     }
 }

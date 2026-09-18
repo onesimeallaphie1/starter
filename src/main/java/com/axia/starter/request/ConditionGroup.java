@@ -1,6 +1,7 @@
 package com.axia.starter.request;
 
 import com.axia.starter.enums.LogicalOperator;
+import com.axia.starter.enums.SearchOperator;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -38,5 +39,10 @@ public class ConditionGroup {
             this.groups = new ArrayList<>();
         }
         this.groups.add(group);
+    }
+
+    public LogicalOperator getOperator() {
+        if (this.operator == null) return LogicalOperator.AND;
+        return this.operator;
     }
 }

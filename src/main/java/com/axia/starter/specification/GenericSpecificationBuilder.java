@@ -43,6 +43,7 @@ public class GenericSpecificationBuilder<E> {
     private Criteria buildCriteriaFromGroup(ConditionGroup group) {
         Criteria result = Criteria.empty();
         LogicalOperator op = group.getOperator();
+        int parts = 0;
 
         if (!CollectionUtils.isEmpty(group.getConditions())) {
             for (FilterRequest filter : group.getConditions()) {
@@ -51,6 +52,7 @@ public class GenericSpecificationBuilder<E> {
                     Criteria c = createCriteria(filter);
                     if (c != null) {
                         result = combine(result, c, op);
+                        parts++;
                     }
                 } catch (Exception e) {
                     throw new SpecificationException("Failed to create criteria for field: " + filter.getField(), e);
@@ -63,10 +65,15 @@ public class GenericSpecificationBuilder<E> {
                 if (subGroup == null || subGroup.isEmpty()) continue;
                 Criteria sub = buildCriteriaFromGroup(subGroup);
                 result = combine(result, sub, op);
+                parts++;
             }
         }
 
-        return result;
+        // Un groupe ne doit JAMAIS être renvoyé comme simple chaîne dépliée :
+        // "a OR b" collé à un parenthésage parent ("... AND c") rendrait
+        // "a OR b AND c" (précédence SQL erronée => filtre ignoré). On force
+        // donc un vrai groupe "(...)" dès qu'il y a plusieurs membres.
+        return parts > 1 ? Criteria.empty().and(List.of(result)) : result;
     }
 
     private Criteria combine(Criteria base, Criteria next, LogicalOperator op) {
