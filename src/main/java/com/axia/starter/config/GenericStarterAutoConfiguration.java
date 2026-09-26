@@ -1,25 +1,57 @@
 package com.axia.starter.config;
 
-import com.axia.starter.export.Exporter;
-import com.axia.starter.export.PoiExporter;
+import com.axia.starter.errors.GenericErrorHandler;
 import com.axia.starter.specification.GenericSpecificationBuilder;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
+/**
+ * Enregistre les beans par défaut du starter.
+ *
+ * <p>Les deux sont conditionnels à l'absence d'un bean du même type : exposer le
+ * sien suffit à les remplacer.
+ */
 @AutoConfiguration
 public class GenericStarterAutoConfiguration {
-    @Bean
-    @ConditionalOnClass(name = "org.apache.poi.ss.usermodel.Workbook")
-    public Exporter<?> defaultExporter() {
-        return new PoiExporter<>(Object.class);
+
+    /**
+     * Instanciée par Spring ; la configuration ne porte pas d'état.
+     */
+    public GenericStarterAutoConfiguration() {
     }
 
+    /**
+     * Constructeur de critères R2DBC à partir d'un arbre de filtres.
+     *
+     * @return une instance sans état, partageable
+     */
     @Bean
     @ConditionalOnMissingBean
-    public GenericSpecificationBuilder<?> genericSpecificationBuilder() {
-        return new GenericSpecificationBuilder<>();
+    public GenericSpecificationBuilder genericSpecificationBuilder() {
+        return new GenericSpecificationBuilder();
     }
 
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.web.reactive.DispatcherHandler")
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
+    static class ReactiveWebConfiguration {
+
+        /**
+         * Traduction des exceptions du starter en {@code ProblemDetail}.
+         *
+         * <p>Enregistré uniquement en application WebFlux : le gestionnaire s'appuie
+         * sur des types du binder WebFlux.
+         *
+         * @return le gestionnaire d'erreurs du starter
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        GenericErrorHandler genericErrorHandler() {
+            return new GenericErrorHandler();
+        }
+    }
 }
