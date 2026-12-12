@@ -96,6 +96,7 @@ Le 4ᵉ argument est l'exporteur. Passez `new PoiExporter<>(UserDto.class)` pour
 ### Contrôleur
 
 ```java
+@RestController
 @RequestMapping("/api/users")
 public class UserController extends GenericReactiveController<User, UserDto, Long> {
 
@@ -122,7 +123,7 @@ public class UserController extends GenericReactiveController<User, UserDto, Lon
 }
 ```
 
-`@RestController` est déjà porté par la classe de base. Ajoutez seulement `@RequestMapping`.
+Annotez la classe avec `@RestController` **et** `@RequestMapping` : `@RestController` n’est pas hérité de la classe de base, et sans lui le contrôleur n’est pas détecté par Spring.
 
 ### Points d'extension du contrôleur
 

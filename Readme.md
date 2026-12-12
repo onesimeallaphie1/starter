@@ -79,6 +79,7 @@ Passez un `PoiExporter<UserDto>` à la place de `null` pour activer `POST /expor
 ### 4. Contrôleur
 
 ```java
+@RestController
 @RequestMapping("/api/users")
 public class UserController extends GenericReactiveController<User, UserDto, Long> {
 
@@ -105,7 +106,7 @@ public class UserController extends GenericReactiveController<User, UserDto, Lon
 }
 ```
 
-`@RestController` est déjà sur la classe de base. Ajoutez seulement `@RequestMapping`.
+Annotez la classe avec `@RestController` **et** `@RequestMapping`. `@RestController` n’est pas hérité de `GenericReactiveController` : sans lui, le contrôleur n’est pas détecté par Spring.
 
 Par défaut :
 

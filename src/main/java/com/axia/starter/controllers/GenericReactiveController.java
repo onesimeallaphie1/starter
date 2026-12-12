@@ -38,10 +38,11 @@ import java.util.Set;
 /**
  * Contrôleur CRUD réactif avec recherche, filtres, pagination et export.
  *
- * <p>Annoter la sous-classe avec {@code @RequestMapping("/api/ressources")} et
- * implémenter {@link #getSearchFields()} et {@link #getService()} :
+ * <p>Annoter la sous-classe avec {@code @RestController} (non hérité de cette classe) et
+ * {@code @RequestMapping("/api/ressources")}, puis implémenter {@link #getSearchFields()} et {@link #getService()} :
  *
  * <pre>{@code
+ * @RestController
  * @RequestMapping("/api/users")
  * public class UserController extends GenericReactiveController<User, UserDto, Long> {
  *     // ...
