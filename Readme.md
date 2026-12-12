@@ -8,6 +8,7 @@ Starter **Spring Boot WebFlux + R2DBC** pour exposer rapidement des APIs CRUD av
 - recherche plein-texte bornée aux colonnes que vous déclarez
 - export Excel optionnel
 - erreurs RFC 7807 (`ProblemDetail`)
+- cloisonnement multi-tenant (une base partagée entre plusieurs organisations)
 
 Cible : Java 25, Spring Boot 3.5, Apache License 2.0.
 
@@ -19,7 +20,7 @@ Cible : Java 25, Spring Boot 3.5, Apache License 2.0.
 <dependency>
     <groupId>io.github.onesimeallaphie1</groupId>
     <artifactId>starter</artifactId>
-    <version>2.0.0-SNAPSHOT</version>
+    <version>1.2.0</version>
 </dependency>
 ```
 
@@ -277,6 +278,55 @@ users.paginate(group -> group
 
 Utile pour des règles métier (tenant, soft-delete) que le client ne doit pas pouvoir retirer. Composez-les **avant** d’appeler le builder, ou surchargez le service.
 
+## Multi-tenant
+
+Pour partager une base entre plusieurs organisations, faites implémenter `TenantAware` à l'entité. La propriété doit s'appeler `tenantId` :
+
+```java
+@Table("employees")
+public class Employee implements TenantAware<UUID> {
+    @Id
+    private Long id;
+    private UUID tenantId;
+    private String name;
+    // getters / setters
+}
+```
+
+Déclarez ensuite comment trouver le tenant d'une requête, par exemple à partir du jeton :
+
+```java
+@Bean
+TenantResolver tenantResolver() {
+    return exchange -> ReactiveSecurityContextHolder.getContext()
+            .map(security -> security.getAuthentication().getPrincipal())
+            .ofType(Jwt.class)
+            .mapNotNull(jwt -> jwt.getClaimAsString("tenant_id"))
+            .map(UUID::fromString);
+}
+```
+
+Le starter enregistre alors `TenantWebFilter`, qui place ce tenant dans le contexte Reactor (`TenantContext`). Pour une entité `TenantAware`, `GenericService` :
+
+- limite les lectures, listes, paginations, comptages et exports au tenant courant. Le filtre englobe celui du client, qui ne peut donc pas en sortir avec un groupe `or` ;
+- impose le tenant courant à la création, quelle que soit la valeur envoyée ;
+- empêche une mise à jour de changer le tenant d'une ligne ;
+- répond `404` pour une ligne d'un autre tenant, comme si elle n'existait pas ;
+- refuse toute opération sans tenant courant (`403 TENANT_REQUIRED`).
+
+Le type de l'identifiant transporté par `TenantContext` doit être celui de la propriété `tenantId` (ici `UUID`).
+
+Hors requête HTTP (tâche planifiée, consommateur de messages…), positionnez le tenant vous-même :
+
+```java
+employees.list(group -> group.eq("status", "ACTIVE"))
+        .contextWrite(TenantContext.withTenant(tenantId));
+```
+
+Seul `GenericService` cloisonne. Les appels directs au dépôt (`IGenericRepository`) ou au `R2dbcEntityTemplate` ne le font pas. Dans un service, passez vos critères par `scoped(criteria)` et lisez le tenant avec `currentTenant()`. En complément, la sécurité par ligne de PostgreSQL (RLS) reste un bon filet de sécurité.
+
+Les entités qui n'implémentent pas `TenantAware` (référentiels communs, table des tenants…) ne sont pas cloisonnées.
+
 ## Export Excel
 
 ```java
@@ -309,6 +359,7 @@ Toutes les erreurs du starter sont des `ProblemDetail` avec `code` et `timestamp
 | `LIST_LIMIT_EXCEEDED` | 400 |
 | `EXPORT_LIMIT_EXCEEDED` | 400 |
 | `EXPORT_NOT_CONFIGURED` | 501 |
+| `TENANT_REQUIRED` | 403 (entité `TenantAware` sans tenant courant) |
 | `EXPORT_FAILED` | 500 |
 
 Les deux premiers disent que le client a demandé trop d'éléments : `400` et non `413`,
@@ -337,6 +388,7 @@ Le starter enregistre :
 
 - `GenericSpecificationBuilder`
 - `GenericErrorHandler` (applications WebFlux uniquement)
+- `TenantWebFilter` (applications WebFlux qui déclarent un `TenantResolver`)
 
 Les deux s’effacent si vous exposez le même type de bean.
 

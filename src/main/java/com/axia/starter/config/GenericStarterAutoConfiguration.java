@@ -2,8 +2,11 @@ package com.axia.starter.config;
 
 import com.axia.starter.errors.GenericErrorHandler;
 import com.axia.starter.specification.GenericSpecificationBuilder;
+import com.axia.starter.tenant.TenantResolver;
+import com.axia.starter.tenant.web.TenantWebFilter;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
@@ -52,6 +55,20 @@ public class GenericStarterAutoConfiguration {
         @ConditionalOnMissingBean
         GenericErrorHandler genericErrorHandler() {
             return new GenericErrorHandler();
+        }
+
+        /**
+         * Filtre qui place le tenant de chaque requête dans le contexte Reactor.
+         * Actif seulement si l'application déclare un {@link TenantResolver}.
+         *
+         * @param resolver résolution du tenant fournie par l'application
+         * @return le filtre web
+         */
+        @Bean
+        @ConditionalOnBean(TenantResolver.class)
+        @ConditionalOnMissingBean
+        TenantWebFilter tenantWebFilter(TenantResolver resolver) {
+            return new TenantWebFilter(resolver);
         }
     }
 }

@@ -2,12 +2,15 @@ package com.axia.starter.config;
 
 import com.axia.starter.errors.GenericErrorHandler;
 import com.axia.starter.specification.GenericSpecificationBuilder;
+import com.axia.starter.tenant.TenantResolver;
+import com.axia.starter.tenant.web.TenantWebFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import reactor.core.publisher.Mono;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -46,6 +49,18 @@ class GenericStarterAutoConfigurationTest {
                     assertThat(context.getBean(GenericSpecificationBuilder.class)).isSameAs(UserConfiguration.BUILDER);
                     assertThat(context.getBean(GenericErrorHandler.class)).isSameAs(UserConfiguration.HANDLER);
                 });
+    }
+
+    @Test
+    void registersTheTenantFilterOnlyWhenTheApplicationResolvesTenants() {
+        new ReactiveWebApplicationContextRunner()
+                .withConfiguration(autoConfigurations)
+                .run(context -> assertThat(context).doesNotHaveBean(TenantWebFilter.class));
+
+        new ReactiveWebApplicationContextRunner()
+                .withConfiguration(autoConfigurations)
+                .withBean(TenantResolver.class, () -> exchange -> Mono.just("acme"))
+                .run(context -> assertThat(context).hasSingleBean(TenantWebFilter.class));
     }
 
     @Test

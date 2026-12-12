@@ -33,6 +33,15 @@ class GenericErrorHandlerTest {
     private final GenericErrorHandler handler = new GenericErrorHandler();
 
     @Test
+    void mapsAMissingTenantToForbidden() {
+        ResponseEntity<ProblemDetail> response = handler.handleTenantRequired(
+                new com.axia.starter.exceptions.TenantRequiredException());
+
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertEquals("TENANT_REQUIRED", response.getBody().getProperties().get("code"));
+    }
+
+    @Test
     void mapsNotFoundToProblemDetail() {
         ResponseEntity<ProblemDetail> response = handler.handleNotFound(
                 new ResourceNotFoundException("missing"));

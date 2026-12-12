@@ -6,6 +6,7 @@ import com.axia.starter.exceptions.ExportNotConfiguredException;
 import com.axia.starter.exceptions.ListLimitExceededException;
 import com.axia.starter.exceptions.ResourceNotFoundException;
 import com.axia.starter.exceptions.SpecificationException;
+import com.axia.starter.exceptions.TenantRequiredException;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
@@ -119,6 +120,17 @@ public class GenericErrorHandler {
      * @param exception erreurs de validation, avec leurs chemins de champ
      * @return {@code 400} {@code VALIDATION_ERROR} et le détail par champ
      */
+    /**
+     * Opération sur une entité cloisonnée sans tenant courant.
+     *
+     * @param exception exception levée par le service
+     * @return une réponse {@code 403 TENANT_REQUIRED}
+     */
+    @ExceptionHandler(TenantRequiredException.class)
+    public ResponseEntity<ProblemDetail> handleTenantRequired(TenantRequiredException exception) {
+        return problem(HttpStatus.FORBIDDEN, "TENANT_REQUIRED", exception.getMessage());
+    }
+
     @ExceptionHandler(WebExchangeBindException.class)
     public ResponseEntity<ProblemDetail> handleValidation(WebExchangeBindException exception) {
         ProblemDetail problem = createProblem(

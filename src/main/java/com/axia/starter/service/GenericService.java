@@ -12,6 +12,8 @@ import com.axia.starter.request.ConditionGroup;
 import com.axia.starter.request.CustomPageRequest;
 import com.axia.starter.specification.GenericSpecificationBuilder;
 import com.axia.starter.specification.SpecificationBuilder;
+import com.axia.starter.tenant.TenantAware;
+import com.axia.starter.tenant.TenantContext;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -25,6 +27,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -55,6 +58,10 @@ import java.util.function.Consumer;
  * {@link Mono#error(Throwable)} depuis un point d'extension suffit à refuser
  * l'opération.
  *
+ * <p>Si l'entité implémente {@link TenantAware}, toutes les opérations sont
+ * cloisonnées au tenant du {@link TenantContext} : voir {@link TenantAware}.
+ * Les appels directs au dépôt ou au {@link R2dbcEntityTemplate} ne le sont pas.
+ *
  * @param <E>  type de l'entité persistée
  * @param <D>  type du DTO échangé avec le client
  * @param <ID> type de l'identifiant
@@ -78,6 +85,9 @@ public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
 
     /** Classe de l'entité, requise par le modèle R2DBC. */
     protected final Class<E> entityClass;
+
+    /** {@code true} si l'entité est cloisonnée par tenant. */
+    protected final boolean tenantAware;
 
     /**
      * Construit le service. Les champs obligatoires ne peuvent pas être
@@ -103,11 +113,12 @@ public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
         this.exporter = exporter;
         this.template = Objects.requireNonNull(template);
         this.entityClass = Objects.requireNonNull(entityClass);
+        this.tenantAware = TenantAware.class.isAssignableFrom(entityClass);
     }
 
     @Override
     public Mono<D> findById(ID id) {
-        return requiredEntity(repository.findById(id), id)
+        return requiredEntity(findInTenant(id), id)
                 .map(mapper::toDto)
                 .flatMap(this::afterFetch);
     }
@@ -115,17 +126,20 @@ public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
     @Override
     public Mono<D> create(D dto) {
         Objects.requireNonNull(dto);
-        return beforeCreate(dto)
-                .then(Mono.defer(() -> repository.save(mapper.toEntity(dto))))
+        return currentTenantIfAware()
+                .flatMap(tenant -> beforeCreate(dto)
+                        .then(Mono.defer(() -> repository.save(assignTenant(mapper.toEntity(dto), tenant)))))
                 .flatMap(saved -> afterCreate(saved, dto).thenReturn(mapper.toDto(saved)));
     }
 
     @Override
     public Mono<D> update(ID id, D dto) {
         Objects.requireNonNull(dto);
-        return requiredEntity(repository.findById(id), id)
+        return requiredEntity(findInTenant(id), id)
                 .flatMap(entity -> {
+                    Object tenant = tenantOf(entity);
                     mapper.updateEntityFromDto(dto, entity);
+                    restoreTenant(entity, tenant);
                     return beforeUpdate(entity, dto).thenReturn(entity);
                 })
                 .flatMap(repository::save)
@@ -134,7 +148,7 @@ public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
 
     @Override
     public Mono<Void> delete(ID id) {
-        return requiredEntity(repository.findById(id), id)
+        return requiredEntity(findInTenant(id), id)
                 .flatMap(entity -> beforeDelete(entity)
                         .then(repository.deleteById(id))
                         .then(afterDelete(entity)));
@@ -199,17 +213,23 @@ public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
     }
 
     private Flux<D> select(Criteria criteria, Sort sort) {
-        Query query = Query.query(criteria);
-        if (sort != null && sort.isSorted()) {
-            query = query.sort(sort);
-        }
-        return template.select(query, entityClass)
-                .map(mapper::toDto)
-                .concatMap(this::afterFetchList);
+        return scoped(criteria).flatMapMany(scopedCriteria -> {
+            Query query = Query.query(scopedCriteria);
+            if (sort != null && sort.isSorted()) {
+                query = query.sort(sort);
+            }
+            return template.select(query, entityClass)
+                    .map(mapper::toDto)
+                    .concatMap(this::afterFetchList);
+        });
     }
 
     private Mono<Page<D>> paginate(Criteria criteria, Pageable pageable) {
         Objects.requireNonNull(pageable);
+        return scoped(criteria).flatMap(scopedCriteria -> paginateScoped(scopedCriteria, pageable));
+    }
+
+    private Mono<Page<D>> paginateScoped(Criteria criteria, Pageable pageable) {
         Query contentQuery = Query.query(criteria)
                 .sort(pageable.getSort())
                 .offset(pageable.getOffset())
@@ -268,6 +288,61 @@ public abstract class GenericService<E, D, ID> implements IService<E, D, ID> {
         SpecificationBuilder<E> builder = SpecificationBuilder.create(genericSpecificationBuilder);
         builderConsumer.accept(builder.and());
         return builder.build();
+    }
+
+    /**
+     * Tenant courant, pour les traitements propres à un service.
+     *
+     * @return le tenant courant ; une erreur
+     *         {@link com.axia.starter.exceptions.TenantRequiredException} s'il n'y en a pas
+     */
+    protected Mono<Object> currentTenant() {
+        return TenantContext.required();
+    }
+
+    /**
+     * Ajoute le filtre du tenant courant à des critères, si l'entité est cloisonnée.
+     * À utiliser dans les requêtes {@link R2dbcEntityTemplate} écrites à la main.
+     *
+     * @param criteria critères métier, éventuellement vides
+     * @return les critères, restreints au tenant courant si l'entité est {@link TenantAware}
+     */
+    protected Mono<Criteria> scoped(Criteria criteria) {
+        if (!tenantAware) {
+            return Mono.just(criteria);
+        }
+        return currentTenant().map(tenant -> {
+            Criteria tenantCriteria = Criteria.where(TenantAware.TENANT_PROPERTY).is(tenant);
+            return criteria == null || criteria.isEmpty() ? tenantCriteria : tenantCriteria.and(criteria);
+        });
+    }
+
+    private Mono<Optional<Object>> currentTenantIfAware() {
+        return tenantAware ? currentTenant().map(Optional::of) : Mono.just(Optional.empty());
+    }
+
+    private Mono<E> findInTenant(ID id) {
+        if (!tenantAware) {
+            return repository.findById(id);
+        }
+        return currentTenant().flatMap(tenant -> repository.findById(id)
+                .filter(entity -> Objects.equals(tenantOf(entity), tenant)));
+    }
+
+    private Object tenantOf(E entity) {
+        return tenantAware ? ((TenantAware<?>) entity).getTenantId() : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private E assignTenant(E entity, Optional<Object> tenant) {
+        tenant.ifPresent(id -> ((TenantAware<Object>) entity).setTenantId(id));
+        return entity;
+    }
+
+    private void restoreTenant(E entity, Object tenant) {
+        if (tenantAware) {
+            assignTenant(entity, Optional.of(tenant));
+        }
     }
 
     private Mono<E> requiredEntity(Mono<E> source, ID id) {

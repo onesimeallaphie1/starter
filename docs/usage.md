@@ -26,7 +26,7 @@ ce guide couvre le cas par cas.
 <dependency>
     <groupId>io.github.onesimeallaphie1</groupId>
     <artifactId>starter</artifactId>
-    <version>2.0.0-SNAPSHOT</version>
+    <version>1.2.0</version>
 </dependency>
 ```
 
